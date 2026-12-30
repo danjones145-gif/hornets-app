@@ -994,17 +994,49 @@ function renderPlayerOfMonth(){
   return html;
 }
 
+// Season totals up to the cut-off date, supplied by the coaches. Matches dated on or
+// before it are not counted again for these columns; later matches add on top.
+// POTM awards are still counted from the match records.
+const OPENING_STATS = {
+  season: '2026/27',
+  upTo: '2026-12-30',
+  players: {            // [apps, goals, assists, cleanSheets]
+    'Orgito Dengu':     [11, 35, 4, 0],
+    'Amad Amin':        [10,  1, 1, 0],
+    'Lewis Appleton':   [11,  0, 2, 0],
+    'Teddy Barker':     [ 6,  0, 1, 0],
+    'Tommy Disley':     [ 9,  3, 3, 0],
+    'Ralph Hulme':      [ 9, 17, 2, 0],
+    'Daniel Jones':     [10,  0, 0, 0],
+    'Rubie Morris':     [ 7,  0, 0, 0],
+    'Lacey-mae Potter': [ 8,  0, 0, 0],
+    'Adam Ravdonovic':  [10,  4, 3, 4],
+    'Leighton Smith':   [10,  1, 3, 0],
+    'Jakob Winrow':     [11,  0, 1, 0],
+  }
+};
+const inOpening = (e, season) => season === OPENING_STATS.season && e.date <= OPENING_STATS.upTo;
+function addOpeningStats(totals, season){
+  if(season !== OPENING_STATS.season) return;
+  Object.values(totals).forEach(t => {
+    const o = OPENING_STATS.players[String(t.name).trim()];
+    if(!o) return;
+    t.appearances += o[0]; t.goals += o[1]; t.assists += o[2]; t.cleanSheets += o[3];
+  });
+}
+
 function renderStats(){
   const totals = {};
   state.roster.forEach(p => { totals[p.id] = { name:p.name, appearances:0, goals:0, assists:0, cleanSheets:0, coachPOTM:0, parentPOTM:0 }; });
   past().forEach(e => {
-    if(e.type === 'match'){
+    const counted = inOpening(e, state.seasonLabel);
+    if(e.type === 'match' && !counted){
       const att = state.attendance[e.id] || {};
       Object.entries(att).forEach(([pid, status]) => {
         if(status === 'in' && totals[pid]) totals[pid].appearances++;
       });
     }
-    if(e.stats){
+    if(e.stats && !counted){
       Object.entries(e.stats).forEach(([pid, s]) => {
         if(!totals[pid]) return;
         totals[pid].goals += s.goals || 0;
@@ -1015,6 +1047,7 @@ function renderStats(){
     if(e.coachPOTM && totals[e.coachPOTM]) totals[e.coachPOTM].coachPOTM++;
     if(e.parentPOTM && totals[e.parentPOTM]) totals[e.parentPOTM].parentPOTM++;
   });
+  addOpeningStats(totals, state.seasonLabel);
   const rows = Object.values(totals).sort((a,b) => b.appearances - a.appearances || b.goals - a.goals || b.assists - a.assists);
 
   let html = renderSeasonTicker();
@@ -1102,13 +1135,14 @@ function computeArchiveScorers(ev, roster){
   return scorers.map(s => `${s.player.name} ${'⚽'.repeat(s.goals)}`).join(' &nbsp;·&nbsp; ');
 }
 
-function computeArchiveStats(events, roster, attendance){
+function computeArchiveStats(events, roster, attendance, season){
   const totals = {};
   roster.forEach(p => { totals[p.id] = { name:p.name, appearances:0, goals:0, assists:0, cleanSheets:0, coachPOTM:0, parentPOTM:0 }; });
   events.filter(e => e.type==='match' && e.played).forEach(e => {
-    const att = attendance[e.id] || {};
+    const counted = inOpening(e, season);
+    const att = counted ? {} : (attendance[e.id] || {});
     Object.entries(att).forEach(([pid, status]) => { if(status === 'in' && totals[pid]) totals[pid].appearances++; });
-    if(e.stats){
+    if(e.stats && !counted){
       Object.entries(e.stats).forEach(([pid, s]) => {
         if(!totals[pid]) return;
         totals[pid].goals += s.goals || 0;
@@ -1119,6 +1153,7 @@ function computeArchiveStats(events, roster, attendance){
     if(e.coachPOTM && totals[e.coachPOTM]) totals[e.coachPOTM].coachPOTM++;
     if(e.parentPOTM && totals[e.parentPOTM]) totals[e.parentPOTM].parentPOTM++;
   });
+  addOpeningStats(totals, season);
   return Object.values(totals).sort((a,b) => b.appearances - a.appearances || b.goals - a.goals || b.assists - a.assists);
 }
 
@@ -1126,7 +1161,7 @@ function renderHistory(){
   if(state.viewingArchive){
     const a = state.viewingArchive;
     const ticker = computeArchiveTicker(a.events || []);
-    const statsRows = computeArchiveStats(a.events || [], a.roster || [], a.attendance || {});
+    const statsRows = computeArchiveStats(a.events || [], a.roster || [], a.attendance || {}, a.seasonLabel);
     const played = (a.events || []).filter(e => e.type==='match' && e.played).sort((x,y) => (y.date+y.kickoff).localeCompare(x.date+x.kickoff));
 
     let html = `<button class="pill" data-back-archive="1" style="margin-bottom:16px;">← Back to Seasons</button>`;
